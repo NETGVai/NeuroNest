@@ -3191,7 +3191,7 @@ function setupIPC() {
           allBtns[bi].classList.remove('active');
         }
         activeView = 'chat';
-        try { localStorage.setItem('nn-active-view', ''); } catch (e) {}
+        try { localStorage.setItem('nn-active-view', ''); } catch (e) { /* localStorage may be unavailable */ }
       }
     }
     // If switching to advanced, initialize Inspector-gated features
@@ -3209,7 +3209,7 @@ function setupIPC() {
             }
           }
         }
-      }).catch(function() {});
+      }).catch(function() { /* department fetch is best-effort on mode switch */ });
     }
   };
   // Also react to a main-process broadcast if one is ever emitted.
