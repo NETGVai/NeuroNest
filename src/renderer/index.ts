@@ -3166,9 +3166,13 @@ function setupIPC() {
     });
   }
 
-  // Launch Mode hot-swap — apply mode change immediately without restart
-  api.on('launch-mode:changed', function(newMode) {
+  // Launch Mode hot-swap — apply a mode change immediately without restart.
+  // Exposed on window so the activity-bar toggle can apply the change directly
+  // after persisting it (there is no main→renderer 'launch-mode:changed' emit),
+  // and also driven by the IPC event below if the main process ever sends one.
+  window.__neuronestApplyLaunchMode = function(newMode) {
     if (!newMode || (newMode !== 'classic' && newMode !== 'advanced')) return;
+    if (newMode === window.__neuronestLaunchMode) return;
     var appEl = document.getElementById('app');
     window.__neuronestLaunchMode = newMode;
     if (window.InspectorFactory && typeof window.InspectorFactory.switchLaunchMode === 'function') {
@@ -3207,7 +3211,13 @@ function setupIPC() {
         }
       }).catch(function() {});
     }
-  });
+  };
+  // Also react to a main-process broadcast if one is ever emitted.
+  if (typeof api.on === 'function') {
+    api.on('launch-mode:changed', function(newMode) {
+      window.__neuronestApplyLaunchMode(newMode);
+    });
+  }
 
   // Agent Loop progress — turn off brain on completion
   api.on('agent-progress', function(data) {
@@ -14278,15 +14288,11 @@ function renderSettings() {
     '<div id="prov-form-area"></div></div>';
 
   // Legacy provider-key cleanup (task 5.4). Renders masked entries for any
-  // pre-migration cloud provider records still carrying a stored `apiKey`
-  // value with an explicit "unused for NeuroNest cloud routing" label and
-  // a Delete control backed by the transactional main-process migration
-  // service. The container starts empty; `mountLegacyProviderKeyPanel` is
-  // called after the settings HTML is inserted (see wireProviderSettings).
-  // Requirements: 7.2, 7.3, 7.4, 7.5
-  html += '<div class="settings-group" id="legacy-provider-keys-group">' +
-    '<div id="legacy-provider-keys-panel"></div>' +
-    '</div>';
+  // NOTE: The "Legacy provider keys (cleanup)" section was intentionally
+  // removed from the Settings UI — it surfaced pre-migration cloud provider
+  // key records that are not useful to end users. The underlying non-secret
+  // migration IPC channels remain available for programmatic cleanup, but the
+  // renderer no longer renders or mounts that panel.
 
   // ── Integration Validation ──
   html += '<div class="settings-group" style="background:linear-gradient(135deg,rgba(99,102,241,0.04),rgba(137,180,250,0.04));border:1px solid rgba(99,102,241,0.15);border-radius:12px;padding:18px;">' +
@@ -16213,12 +16219,8 @@ function renderSettings() {
   // Load provider list
   loadProviderList();
 
-  // Mount the legacy provider-key cleanup panel (task 5.4). The panel
-  // renders masked entries with the "unused for NeuroNest cloud routing"
-  // label and a Delete control backed by the fixed
-  // `legacy-provider-keys:delete-record-v1` IPC channel. Requirements:
-  // 7.2, 7.3, 7.4, 7.5
-  mountLegacyProviderKeyCleanupPanel();
+  // The legacy provider-key cleanup panel is intentionally no longer mounted —
+  // the section was removed from the Settings UI (see renderSettings).
 
   // ── Wire Factory Features ──
   if (activeProjectId && eapi()) {
@@ -22894,6 +22896,12 @@ function initActivityBar() {
       }).then(function(result) {
         if (result && result.mode) {
           updateModeButtons(result.mode);
+          // Apply the change to the running shell immediately. The main process
+          // does not broadcast 'launch-mode:changed', so the renderer drives the
+          // live hot-swap itself after the setting is persisted.
+          if (typeof window.__neuronestApplyLaunchMode === 'function') {
+            window.__neuronestApplyLaunchMode(result.mode);
+          }
         }
       }).catch(function(err) {
         console.warn('[ModeToggle] Failed to switch mode:', err);

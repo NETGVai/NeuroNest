@@ -443,6 +443,8 @@ const RECEIVE_CHANNELS = [
   'editor:open-file', 'filetree:files-changed',
   // Agent Loop progress
   'agent-progress',
+  // Launch mode (Classic/Advanced) hot-swap broadcast (main → renderer)
+  'launch-mode:changed',
   // Codebase analysis progress
   'codebase-progress',
   // Agent Skills real-time updates

@@ -14919,8 +14919,14 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
       const providers = JSON.parse(provJson);
       const provider = providers.find(function(p: any) { return p.name === args.name || p.type === args.name; });
       if (!provider) { validationService.record(args.name, 'failed', 'Provider not found'); return { status: 'failed', error: 'Provider not found' }; }
-      // Try to create a client and make a simple call
-      const client = createLLMClientWithProMode(provider);
+      // Integration validation is a DIRECT provider connectivity/credential
+      // check (testConnection hits the provider's own /models endpoint with the
+      // user's configured API key). It must NOT go through pro-mode routing:
+      // createLLMClientWithProMode() returns null for every cloud provider when
+      // pro mode is off, which made validation fail on all cloud providers
+      // (only local ones like Ollama and NVIDIA-local passed). Use the direct
+      // client factory so each provider is tested against its real endpoint.
+      const client = createLLMClient(provider);
       if (!client) { validationService.record(args.name, 'failed', 'Could not create client'); return { status: 'failed', error: 'Could not create client' }; }
       const result = await client.testConnection();
       const status = result && result.success ? 'passed' : 'failed';
@@ -14937,7 +14943,9 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
       const results: any[] = [];
       for (const p of providers) {
         try {
-          const client = createLLMClientWithProMode(p);
+          // Direct connectivity/credential test — not pro-mode routed. See the
+          // validation:test-provider handler above for the rationale.
+          const client = createLLMClient(p);
           if (client) {
             const r = await client.testConnection();
             const status = r && r.success ? 'passed' : 'failed';
