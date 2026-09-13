@@ -3,7 +3,7 @@
 // by dynamically scoring ALL agents in the registry and selecting the best
 // combination for swarm execution.
 
-import { AGENT_REGISTRY, AgentDefinition, getAgentsByDepartment } from '../agents/agent-registry';
+import { AGENT_REGISTRY, AGENT_TOOL_PERMISSIONS, AgentDefinition, getAgentsByDepartment } from '../agents/agent-registry';
 import type { CallGraphEngine } from '../indexing/call-graph-engine';
 import { currentDateContext } from './date-grounding';
 import { PERF_FLAGS } from '../main/performance/feature-flags';
@@ -177,8 +177,20 @@ export async function scoreAllAgentsWithLLM(prompt: string, llmClient?: any): Pr
 
 // ── Agent selection ──────────────────────────────────────────────────────
 
-// Agent IDs that are internal-only and must never be selected for user tasks
-const EXCLUDED_AGENT_IDS = ['neuronest-critic'];
+// Agent IDs with NO execution capability — read/edit/command/mcp all false.
+// These are coordination-only roles (e.g. the Orchestrator Delegator) that
+// cannot produce a deliverable when dispatched as a swarm worker; asked to
+// "build X" they can only reply that they have no tools ("I don't have direct
+// access to the tools..."), which surfaces as a broken agent to the user.
+// Planning/delegation is already performed by the orchestrator-planner step,
+// so these roles must never be enrolled as worker agents for a user task.
+const NON_EXECUTING_AGENT_IDS = Object.entries(AGENT_TOOL_PERMISSIONS)
+  .filter(([, perm]) => !perm.read && !perm.edit && !perm.command && !perm.mcp)
+  .map(([id]) => id);
+
+// Agent IDs that are internal-only and must never be selected for user tasks:
+// the Critic (validation-only) plus any non-executing coordination roles.
+const EXCLUDED_AGENT_IDS = ['neuronest-critic', ...NON_EXECUTING_AGENT_IDS];
 
 function selectAgents(scores: Map<string, number>, min: number, max: number): string[] {
   // Filter out internal-only agents (e.g., Critic Agent used only for validation)

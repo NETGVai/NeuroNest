@@ -686,11 +686,34 @@ export class SwarmCoordinator {
                             (agentLLM as any).config?.provider === 'llamacpp' ||
                             ((agentLLM as any).config?.baseUrl && ((agentLLM as any).config.baseUrl.includes('localhost') || (agentLLM as any).config.baseUrl.includes('127.0.0.1')));
             const modelContextTokens = isLocal ? 4096 : 8192;
-            // Reserve tokens for completion output
-            const maxTokens = Math.min(2048, Math.floor(modelContextTokens * 0.5));
-            // Budget for prompt = context - completion - headroom
-            const promptBudgetTokens = modelContextTokens - maxTokens - 300;
-            const promptBudgetChars = promptBudgetTokens * 3; // ~3 chars per token conservative
+            // ── Full context-window accounting (fixes 8192-overflow) ──
+            // The provider counts THREE things against the window: the messages
+            // (system + user), the tool/function schemas the LLM client attaches,
+            // and the reserved completion. The previous budget only reserved the
+            // completion + a tiny 300-token headroom, ignoring the ~700-token
+            // function schemas — so messages(≈5.8k)+functions(≈0.7k)+completion(2k)
+            // exceeded 8192. We now reserve for ALL three, scaling the completion
+            // down on small windows so the prompt always fits.
+            //
+            // FUNCTION_SCHEMA_RESERVE: conservative upper bound for the tool
+            // definitions the client injects (observed ~689 tokens; reserve 1024).
+            const FUNCTION_SCHEMA_RESERVE = 1024;
+            const SAFETY_HEADROOM = 256;
+            // Reserve completion output — but never more than a third of the
+            // window, so a small (8k/4k) window keeps room for prompt + tools.
+            const maxTokens = Math.max(
+              512,
+              Math.min(2048, Math.floor(modelContextTokens / 3)),
+            );
+            // Budget for prompt = window - completion - tool schemas - headroom.
+            const promptBudgetTokens = Math.max(
+              512,
+              modelContextTokens - maxTokens - FUNCTION_SCHEMA_RESERVE - SAFETY_HEADROOM,
+            );
+            // ~4 chars/token is the standard heuristic; using 3.5 keeps the
+            // char-based truncation slightly UNDER the token budget rather than
+            // over (the old 3.0 under-counted and let messages creep past budget).
+            const promptBudgetChars = Math.floor(promptBudgetTokens * 3.5);
 
             const { PRODUCTION_OUTPUT_FORMAT, STATIC_HTML_OUTPUT_FORMAT } = await import('./code-generation-enhancer');
             // Switch output format when planner flagged single-artifact intent.

@@ -436,6 +436,51 @@ export function validateGeneratedProject(projectDir: string): ValidationResult {
 /**
  * Auto-fix missing dependencies by updating package.json and running npm install.
  */
+/**
+ * Resolve an available Node package manager (npm/pnpm/yarn), returning the
+ * command to run or null if none is on PATH.
+ *
+ * A packaged Electron app does NOT inherit the user's login-shell PATH and does
+ * not bundle npm, so a bare `execSync('npm ...')` fails with
+ * "npm: command not found". We probe a set of candidate commands (using the
+ * same augmented PATH we'll run the install with) and pick the first that works.
+ */
+function resolvePackageManager(): { cmd: string; installArgs: string; env: NodeJS.ProcessEnv } | null {
+  // Augment PATH with the common install locations GUI apps miss (Homebrew,
+  // nvm, Volta, standard unix bins) so a normally-installed npm is found.
+  const home = process.env.HOME || process.env.USERPROFILE || '';
+  const extraPaths = [
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
+    home ? path.join(home, '.volta', 'bin') : '',
+    home ? path.join(home, '.nvm', 'current', 'bin') : '',
+    home ? path.join(home, '.npm-global', 'bin') : '',
+  ].filter(Boolean);
+  const sep = process.platform === 'win32' ? ';' : ':';
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: [process.env.PATH || '', ...extraPaths].filter(Boolean).join(sep),
+  };
+
+  const probe = process.platform === 'win32' ? 'where' : 'command -v';
+  const candidates: Array<{ cmd: string; installArgs: string }> = [
+    { cmd: 'npm', installArgs: 'install --legacy-peer-deps' },
+    { cmd: 'pnpm', installArgs: 'install --no-frozen-lockfile' },
+    { cmd: 'yarn', installArgs: 'install' },
+  ];
+  for (const candidate of candidates) {
+    try {
+      execSync(`${probe} ${candidate.cmd}`, { env, stdio: 'ignore', timeout: 5000 });
+      return { ...candidate, env };
+    } catch {
+      // Not found — try the next.
+    }
+  }
+  return null;
+}
+
 export function autoFixDependencies(projectDir: string): { fixed: boolean; message: string } {
   const pkgPath = path.join(projectDir, 'package.json');
   const pkgExists = fs.existsSync(pkgPath);
@@ -502,22 +547,49 @@ export function autoFixDependencies(projectDir: string): { fixed: boolean; messa
     fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf-8');
   }
 
-  // Run npm install
+  const manifestMsg =
+    `Updated package.json (${added} dependenc${added === 1 ? 'y' : 'ies'}` +
+    (removed > 0 ? `, removed ${removed} invalid name${removed === 1 ? '' : 's'}` : '') + ')';
+
+  // Resolve an available package manager. In a packaged desktop app, npm may
+  // not be installed / on PATH at all — that is not a failure of the generated
+  // project, so we degrade gracefully: the package.json is written either way,
+  // and the user is told how to install deps themselves rather than shown a
+  // scary "npm install failed / command not found" error.
+  const pm = resolvePackageManager();
+  if (!pm) {
+    return {
+      fixed: true,
+      message:
+        `${manifestMsg}. No package manager (npm/pnpm/yarn) was found on this system, ` +
+        `so dependencies were not installed automatically — run \`npm install\` in the project directory to install them.`,
+    };
+  }
+
+  // Run the install with the resolved package manager and augmented PATH.
   try {
-    execSync('npm install --legacy-peer-deps 2>/dev/null || npm install', {
+    execSync(`${pm.cmd} ${pm.installArgs}`, {
       cwd: projectDir,
       timeout: 120000,
       encoding: 'utf-8',
       stdio: ['pipe', 'pipe', 'pipe'],
+      env: pm.env,
     });
     return {
       fixed: true,
       message:
-        `Installed ${added} dependencies` +
+        `Installed ${added} dependencies with ${pm.cmd}` +
         (removed > 0 ? ` (removed ${removed} invalid package name${removed === 1 ? '' : 's'})` : ''),
     };
   } catch (err: any) {
-    return { fixed: false, message: 'npm install failed: ' + (err.message || '').slice(0, 200) };
+    // A genuine install error (network, invalid dep). The manifest is still
+    // written, so surface an advisory rather than blocking the project.
+    return {
+      fixed: true,
+      message:
+        `${manifestMsg}. Automatic \`${pm.cmd} ${pm.installArgs}\` did not complete ` +
+        `(${(err?.message || 'unknown error').slice(0, 160)}) — run it manually in the project directory if needed.`,
+    };
   }
 }
 

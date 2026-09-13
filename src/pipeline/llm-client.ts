@@ -153,6 +153,26 @@ export function clampNLoops(n: number): number {
   return Math.max(1, Math.min(32, Math.round(n)));
 }
 
+/**
+ * Estimate the token cost of the tool/function schemas that will be sent to the
+ * provider. The provider serializes these into the request and counts them
+ * against the model context window, so the completion budget must reserve for
+ * them. Estimated from the JSON size (~3.5 chars/token) with a small floor when
+ * tools are present so a partial estimate never under-reserves.
+ */
+export function estimateToolsTokens(
+  tools?: Array<{ type: string; function: { name: string; description: string; parameters: Record<string, unknown> } }>,
+): number {
+  if (!tools || tools.length === 0) return 0;
+  try {
+    const chars = JSON.stringify(tools).length;
+    return Math.max(256, Math.ceil(chars / 3.5));
+  } catch {
+    // Non-serializable — reserve a conservative fixed amount per tool.
+    return Math.max(256, tools.length * 120);
+  }
+}
+
 /** Determine the context token limit for a given model name. */
 export function getContextLimit(modelName: string, isLocalModel: boolean): number {
   return modelName.includes('mythos') ? 8192
@@ -357,12 +377,21 @@ export class LLMClient {
     const contextLimit = getContextLimit(modelName, isLocalModel);
     
     const requestedMaxTokens = options?.maxTokens ?? 2048;
-    // Reserve space for prompt + 300 tokens headroom for safety
-    const availableForCompletion = Math.max(256, contextLimit - estimatedPromptTokens - 300);
+    // The provider counts the tool/function schemas against the context window
+    // too. Estimating only prompt + completion (the old behavior) overflowed 8k
+    // models because the ~700-token function payload was unaccounted for
+    // ("requested 8525 tokens ... 689 in the functions"). Estimate the tool
+    // schema cost from the actual tools and reserve for it as well.
+    const toolsTokens = estimateToolsTokens(options?.tools);
+    // Reserve space for prompt + tools + 300 tokens headroom for safety.
+    const availableForCompletion = Math.max(
+      256,
+      contextLimit - estimatedPromptTokens - toolsTokens - 300,
+    );
     const safeMaxTokens = Math.min(requestedMaxTokens, availableForCompletion);
     
     if (safeMaxTokens < requestedMaxTokens) {
-      console.log(`[LLMClient] Context budget: model=${this.config.model} contextLimit=${contextLimit} promptTokens≈${estimatedPromptTokens} maxTokens capped ${requestedMaxTokens}→${safeMaxTokens}`);
+      console.log(`[LLMClient] Context budget: model=${this.config.model} contextLimit=${contextLimit} promptTokens≈${estimatedPromptTokens} toolsTokens≈${toolsTokens} maxTokens capped ${requestedMaxTokens}→${safeMaxTokens}`);
     }
     
     const bodyObj: any = {
@@ -676,8 +705,19 @@ export class LLMClient {
       !!(this.config.baseUrl && (this.config.baseUrl.includes('localhost') || this.config.baseUrl.includes('127.0.0.1')));
     const contextLimit = getContextLimit(modelName, isLocalModel);
     const requestedMaxTokens = options?.maxTokens ?? 2048;
-    const availableForCompletion = Math.max(256, contextLimit - estimatedPromptTokens - 300);
+    // Reserve for the tool/function schemas the proxy/provider may attach to the
+    // streaming request (chatStream has no explicit tools param, so reserve a
+    // conservative fixed allowance) plus a safety headroom, so prompt + tools +
+    // completion never exceed the model window (fixes the 8192 overflow).
+    const STREAM_TOOL_RESERVE = 1024;
+    const availableForCompletion = Math.max(
+      256,
+      contextLimit - estimatedPromptTokens - STREAM_TOOL_RESERVE - 300,
+    );
     const safeMaxTokens = Math.min(requestedMaxTokens, availableForCompletion);
+    if (safeMaxTokens < requestedMaxTokens) {
+      console.log(`[LLMClient] chatStream context budget: model=${this.config.model} contextLimit=${contextLimit} promptTokens≈${estimatedPromptTokens} maxTokens capped ${requestedMaxTokens}→${safeMaxTokens}`);
+    }
 
     // ─── Body construction (identical for both modes per Requirement 13.1) ───
     const bodyObj: Record<string, any> = {
