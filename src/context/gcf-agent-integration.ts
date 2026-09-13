@@ -12,6 +12,7 @@
 import type { GCFCore } from './gcf-core.js';
 import type { PromptEnrichmentPipeline, SessionContext } from './prompt-enrichment.js';
 import type { ResponseValidator, FileTarget, CorrectionResult } from './response-validator.js';
+import type { ContextWindowOptimizer } from './context-window-optimizer.js';
 import type { CallbackEngine, HookContext } from '../pipeline/callback-engine.js';
 import type { ContextEntry, EnrichedPrompt, ValidationResult } from './types.js';
 
@@ -46,6 +47,13 @@ export interface GCFAgentIntegrationOptions {
   enrichmentPipeline: PromptEnrichmentPipeline;
   /** The response validator for checking LLM outputs. */
   responseValidator: ResponseValidator;
+  /**
+   * Token-budget context optimizer. When provided, every prompt enrichment
+   * assembles the active context entries through it so the injected context is
+   * always compressed to the model's budget (GCF always-on compression) and
+   * compression telemetry is recorded. Optional for backward compatibility.
+   */
+  contextWindowOptimizer?: ContextWindowOptimizer;
   /** The callback engine for emitting lifecycle events. */
   callbackEngine: CallbackEngine;
   /** Session identifier for the current agent session. */
@@ -89,6 +97,7 @@ export class GCFAgentIntegration {
   private readonly gcfCore: GCFCore;
   private readonly enrichmentPipeline: PromptEnrichmentPipeline;
   private readonly responseValidator: ResponseValidator;
+  private readonly contextWindowOptimizer: ContextWindowOptimizer | undefined;
   private readonly callbackEngine: CallbackEngine;
   private readonly sessionId: string;
   private iteration = 0;
@@ -97,6 +106,7 @@ export class GCFAgentIntegration {
     this.gcfCore = options.gcfCore;
     this.enrichmentPipeline = options.enrichmentPipeline;
     this.responseValidator = options.responseValidator;
+    this.contextWindowOptimizer = options.contextWindowOptimizer;
     this.callbackEngine = options.callbackEngine;
     this.sessionId = options.sessionId;
   }
@@ -160,6 +170,32 @@ export class GCFAgentIntegration {
 
     // Run through enrichment pipeline
     const enrichedPrompt = await this.enrichmentPipeline.enrich(prompt, sessionContext);
+
+    // GCF always-on compression: assemble the active context entries through
+    // the token-budget optimizer so the injected context is compressed to the
+    // model's budget (progressive summarization + chunk selection) and
+    // compression telemetry is recorded on every prompt. The optimizer runs
+    // even when there are no entries (a no-op call still records a data point);
+    // when it produces content, it is prepended to the enrichment output.
+    if (this.contextWindowOptimizer) {
+      try {
+        const assembled = this.contextWindowOptimizer.assemble(activeEntries, prompt);
+        if (assembled.text && assembled.text.trim().length > 0) {
+          const compressedHeader = '## Compressed Project Context (GCF)\n' + assembled.text;
+          enrichedPrompt.injectedContext = enrichedPrompt.injectedContext
+            ? compressedHeader + '\n\n' + enrichedPrompt.injectedContext
+            : compressedHeader;
+          enrichedPrompt.tokenCount += assembled.tokenCount;
+        }
+      } catch (optimizeErr) {
+        // Compression is best-effort; never block enrichment on it.
+        try {
+          console.warn('[GCF] context optimization failed (graceful degradation):', optimizeErr);
+        } catch {
+          // Double-fault protection.
+        }
+      }
+    }
 
     // Emit after-tool-call event to signal enrichment is complete
     await this.emitEvent('after-tool-call', {

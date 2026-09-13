@@ -200,11 +200,14 @@ export async function bootstrapGCF(options: GCFBootstrapOptions): Promise<GCFSys
     responseBudgetRatio,
   });
 
-  // 4. Create agent integration bridge
+  // 4. Create agent integration bridge. The context-window optimizer is wired
+  //    in so every prompt enrichment compresses the active context to the
+  //    model's token budget (GCF always-on compression) and records telemetry.
   const agentIntegration = new GCFAgentIntegration({
     gcfCore,
     enrichmentPipeline: promptEnrichment,
     responseValidator,
+    contextWindowOptimizer,
     callbackEngine,
     sessionId,
   });

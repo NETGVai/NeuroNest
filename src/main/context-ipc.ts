@@ -21,6 +21,10 @@ import { ipcMain, type BrowserWindow } from 'electron';
 import { z } from 'zod';
 import type { GCFCore } from '../context/gcf-core.js';
 import type { ContextEntry, ContextStats, IPCErrorResponse } from '../context/types.js';
+import {
+  getGcfCompressionStats,
+  resetGcfCompressionStats,
+} from '../context/gcf-compression-telemetry.js';
 
 // ─── Zod Schemas ────────────────────────────────────────────────
 
@@ -301,6 +305,34 @@ export function registerContextIPC(deps: ContextIPCDeps): void {
       }
     },
   );
+
+  // ── context:compression-stats ──
+  // Always-on GCF context compression telemetry for the inspector "Compression"
+  // panel. The returned shape mirrors the fields the panel already renders
+  // (tokensSavedTotal, tokensBeforeTotal, successfulCompressions) plus a fixed
+  // `flagEnabled: true` and `alwaysOn: true` since GCF compression cannot be
+  // disabled. No proxy is involved, so `proxyConfigured` is always false.
+  ipcMain.handle('context:compression-stats', async () => {
+    const s = getGcfCompressionStats();
+    return {
+      flagEnabled: true,
+      alwaysOn: true,
+      engine: 'gcf',
+      proxyConfigured: false,
+      totalCalls: s.totalCalls,
+      successfulCompressions: s.successfulCompressions,
+      tokensBeforeTotal: s.tokensBeforeTotal,
+      tokensAfterTotal: s.tokensAfterTotal,
+      tokensSavedTotal: s.tokensSavedTotal,
+    };
+  });
+
+  // ── context:compression-reset ──
+  // Resets the session compression counters (panel ↻ control).
+  ipcMain.handle('context:compression-reset', async () => {
+    resetGcfCompressionStats();
+    return { success: true };
+  });
 
   // ── Wire drift event notifications to renderer ──
   // Requirement 6.3: Send drift notification to renderer via IPC

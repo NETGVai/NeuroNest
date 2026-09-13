@@ -21304,38 +21304,45 @@ function setupHeadroomCard() {
     return Math.round(n).toString();
   }
 
+  // GCF compression is ALWAYS ON and cannot be disabled — it is applied to all
+  // context/prompts on every LLM call. The toggle is therefore rendered as a
+  // locked "On" switch (not interactive) and the panel reads GCF compression
+  // telemetry via the context:compression-* IPC channels, not the legacy
+  // Headroom proxy. There is no proxy dependency.
+
+  // Render the toggle as a fixed, non-interactive "On" switch.
+  function lockToggleOn() {
+    toggle.setAttribute('aria-checked', 'true');
+    toggle.setAttribute('aria-disabled', 'true');
+    toggle.setAttribute('data-tippy-content', 'GCF compression is always on — all context and prompts are compressed automatically.');
+    toggle.style.cursor = 'default';
+    toggle.style.background = 'rgba(34,197,94,0.55)';
+    var knob = document.getElementById('headroom-toggle-knob');
+    if (knob) { knob.style.left = '18px'; knob.style.background = '#fff'; }
+  }
+
+  function setOnPill() {
+    statusPill.textContent = 'On';
+    statusPill.style.background = 'rgba(34,197,94,0.18)';
+    statusPill.style.color = '#a6e3a1';
+    statusPill.style.borderColor = 'rgba(34,197,94,0.40)';
+  }
+
   function applyState(stats) {
     if (!stats || stats.error) {
-      // Stats handler unavailable — leave whatever is on screen, log only.
-      console.warn('[Headroom UI] stats unavailable:', stats && stats.error);
+      // Stats unavailable — the compressor is still always on; keep the On
+      // state and just skip the counter update this cycle.
+      lockToggleOn();
+      setOnPill();
       return;
     }
-    var enabled = !!stats.flagEnabled;
-    // "Local" pill: an external proxy is configured but its last call failed,
-    // so the built-in local compressor is carrying the load. `lastError` is set
-    // (with "local compressor"/"unreachable") on that degraded path.
-    var lastErrForPill = stats.lastError ? String(stats.lastError) : '';
-    var proxyDownPill = enabled && !!stats.proxyConfigured &&
-      /unreachable|ECONNREFUSED|fetch failed|timeout|connection|local compressor/i.test(lastErrForPill);
-    toggle.setAttribute('aria-checked', enabled ? 'true' : 'false');
-    var proxyConfigured = !!stats.proxyConfigured;
-    if (proxyDownPill) {
-      // An EXTERNAL proxy is configured but unreachable. Compression still runs
-      // via the built-in local compressor, so this is informational, not fatal.
-      statusPill.textContent = 'Local';
-      statusPill.style.background = 'rgba(249,226,175,0.18)';
-      statusPill.style.color = '#f9e2af';
-      statusPill.style.borderColor = 'rgba(249,226,175,0.40)';
-    } else {
-      statusPill.textContent = enabled ? 'On' : 'Off';
-      statusPill.style.background = enabled ? 'rgba(34,197,94,0.18)' : 'rgba(148,163,184,0.20)';
-      statusPill.style.color = enabled ? '#a6e3a1' : 'var(--text-dim)';
-      statusPill.style.borderColor = enabled ? 'rgba(34,197,94,0.40)' : 'rgba(148,163,184,0.30)';
-    }
 
-    if (proxyUrlEl && stats.proxyUrl) {
-      var url = String(stats.proxyUrl).replace(/^https?:\/\//, '');
-      proxyUrlEl.textContent = url;
+    lockToggleOn();
+    setOnPill();
+
+    // Hide the legacy proxy-url hint element if present (GCF uses no proxy).
+    if (proxyUrlEl && proxyUrlEl.parentElement) {
+      proxyUrlEl.parentElement.style.display = 'none';
     }
 
     var saved = Number(stats.tokensSavedTotal || 0);
@@ -21346,51 +21353,46 @@ function setupHeadroomCard() {
     runsEl.textContent = String(runs);
 
     if (before > 0) {
-      var ratio = Math.round((1 - (before - saved) / before) * 100);
+      var ratio = Math.round((saved / before) * 100);
       ratioEl.textContent = ratio + '%';
     } else {
       ratioEl.textContent = '\u2014';
     }
 
-    // Foot copy reflects current mode / last action.
-    var lastErr = stats.lastError ? String(stats.lastError) : '';
-    if (!enabled) {
-      footMsg.textContent = 'Tap to enable \u00b7 compresses large prompts automatically';
-    } else if (proxyDownPill) {
-      footMsg.innerHTML = '<span style="color:#f9e2af;">\u26a1 Local compressor active</span> \u2014 external proxy unreachable';
-    } else if (runs === 0) {
-      footMsg.textContent = 'Standing by \u2014 first large prompt will trigger compression';
+    if (runs === 0) {
+      footMsg.textContent = 'GCF compression active \u00b7 always on for all context & prompts';
     } else {
-      footMsg.textContent = 'Compressing prompts \u00b7 ' + fmtNumber(saved) + ' tokens saved this session';
+      footMsg.textContent = 'GCF compressing all context \u00b7 ' + fmtNumber(saved) + ' tokens saved this session';
     }
   }
 
   function refreshStats() {
-    eapi().invoke('headroom:stats').then(applyState).catch(function(err) {
-      console.warn('[Headroom UI] poll failed:', err && err.message);
+    eapi().invoke('context:compression-stats').then(applyState).catch(function(err) {
+      console.warn('[Compression UI] poll failed:', err && err.message);
+      // Even on failure, GCF compression is always on — reflect that.
+      lockToggleOn();
+      setOnPill();
     });
   }
 
-  toggle.addEventListener('click', function() {
-    var current = toggle.getAttribute('aria-checked') === 'true';
-    var next = !current;
-    // Optimistic UI flip — main side will confirm via the stats poll
-    toggle.setAttribute('aria-checked', next ? 'true' : 'false');
-    statusPill.textContent = next ? 'On' : 'Off';
-    eapi().invoke('headroom:set-enabled', { enabled: next }).then(refreshStats).catch(function(err) {
-      console.warn('[Headroom UI] toggle failed, reverting:', err && err.message);
-      toggle.setAttribute('aria-checked', current ? 'true' : 'false');
-      statusPill.textContent = current ? 'On' : 'Off';
-    });
+  // The toggle is locked on: clicking it is a no-op (compression cannot be
+  // disabled). A gentle affordance keeps the "always on" state clear.
+  toggle.addEventListener('click', function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    lockToggleOn();
+    setOnPill();
   });
 
   if (resetBtn) {
     resetBtn.addEventListener('click', function() {
-      eapi().invoke('headroom:reset').then(refreshStats).catch(function() {});
+      eapi().invoke('context:compression-reset').then(refreshStats).catch(function() {});
     });
   }
 
-  // Initial paint + 4s poll for live stats
+  // Initial locked-on paint + 4s poll for live GCF stats.
+  lockToggleOn();
+  setOnPill();
   refreshStats();
   setInterval(refreshStats, 4000);
 }

@@ -5715,6 +5715,35 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
       }
     }
 
+    // ── GCF always-on context compression (Req 15.1) ──
+    // Run the turn's prompt through the GCF agent integration, which assembles
+    // the active project context through the token-budget ContextWindowOptimizer
+    // (progressive summarization + relevant-chunk selection) and records
+    // compression telemetry for the inspector Compression panel. The compressed
+    // context is injected into every agent task the same way Schema/RAG context
+    // is, so it reaches every LLM call on both the standard and enhanced swarm
+    // coordinators. This is unconditional — GCF compression is always on and is
+    // NOT gated by PHASED_EXECUTION. Best-effort: a failure never blocks the turn.
+    try {
+      const gcfIntegration = getGCFSystem()?.agentIntegration;
+      if (gcfIntegration) {
+        const enriched = await gcfIntegration.enrichPrompt(zeraResult.optimizedPrompt, {
+          exchangeCount: 0,
+          tokenBudget: 128_000,
+        });
+        const injected = enriched?.enrichedPrompt?.injectedContext;
+        if (injected && injected.trim().length > 0) {
+          const gcfBlock = '\n\n=== PROJECT CONTEXT (GCF, compressed) ===\n' + injected + '\n=== END PROJECT CONTEXT ===\n';
+          for (const agentTask of plan.agents) {
+            agentTask.task = agentTask.task + gcfBlock;
+          }
+          console.log('[IPC] GCF compression: injected compressed context into', plan.agents.length, 'agent task(s)');
+        }
+      }
+    } catch (gcfErr: any) {
+      console.warn('[IPC] GCF context compression skipped (non-fatal):', gcfErr?.message ?? gcfErr);
+    }
+
     // Inject design template for Design department agents
     try {
       const { injectDesignTemplate } = await import('../skills/skill-integration');

@@ -258,7 +258,13 @@ function binarySplit(items, rect, totalWeight) {
 function openTreemapPopup() {
   var existing = document.getElementById('treemap-popup-overlay');
   if (existing) { existing.remove(); return; }
+  // Defensive: never throw if the live-map state has not initialized yet — an
+  // exception here would silently prevent the popup from opening on click.
+  if (!window._liveMapState) {
+    window._liveMapState = { files: {}, agents: {}, memories: {} };
+  }
   var state = window._liveMapState;
+  if (!state.files) state.files = {};
   var fileCount = Object.keys(state.files).length;
   var writeCount = 0; for (var k in state.files) writeCount += state.files[k].writes;
 
@@ -431,14 +437,43 @@ window.openTreemapPopup = openTreemapPopup;
 window.renderSidebarLiveMap = renderSidebarLiveMap;
 window._currentStreamAgent = null;
 
-function wireExpandBtn() {
+// Delegated click handling for the Live Map expand control.
+//
+// The inspector (and therefore #treemap-expand-btn / #sidebar-treemap) is
+// mounted asynchronously by InspectorFactory.mountInspector during launch-mode
+// resolution, and is re-mounted when the user hot-swaps Classic↔Advanced. A
+// one-shot getElementById + addEventListener at DOMContentLoaded therefore
+// often ran before the button existed (or never re-ran after a re-mount),
+// leaving the 🔎 expand button dead. A single delegated listener on document
+// works no matter when the element appears or how many times it re-mounts.
+// Only the 🔎 expand button is handled here. The #sidebar-treemap body keeps
+// its own inline onclick (retained for the inspector's static markup contract),
+// so we must NOT also delegate it — doing both would open then immediately
+// re-close the popup (openTreemapPopup toggles).
+document.addEventListener('click', function(e) {
+  var target = e.target;
+  if (!target || typeof target.closest !== 'function') return;
+  if (target.closest('#treemap-expand-btn')) {
+    e.preventDefault();
+    e.stopPropagation();
+    openTreemapPopup();
+  }
+});
+
+// Best-effort tooltip on the expand button once it exists. Retries a few times
+// because the inspector mounts asynchronously.
+function wireExpandBtnTooltip() {
   var btn = document.getElementById('treemap-expand-btn');
-  if (btn && !btn._wired) {
-    btn._wired = true;
-    btn.addEventListener('click', openTreemapPopup);
-    if (typeof tippy === 'function') tippy(btn, { theme: 'neuronest', animation: 'shift-away', arrow: true, delay: [200,0] });
+  if (btn && !btn._tippyWired && typeof tippy === 'function') {
+    btn._tippyWired = true;
+    tippy(btn, { theme: 'neuronest', animation: 'shift-away', arrow: true, delay: [200, 0] });
   }
 }
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireExpandBtn);
-else setTimeout(wireExpandBtn, 500);
+var _tooltipTries = 0;
+var _tooltipTimer = setInterval(function() {
+  wireExpandBtnTooltip();
+  if (++_tooltipTries > 20 || (document.getElementById('treemap-expand-btn') || {})._tippyWired) {
+    clearInterval(_tooltipTimer);
+  }
+}, 500);
 setTimeout(renderSidebarLiveMap, 1000);

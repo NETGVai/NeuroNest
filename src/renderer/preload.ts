@@ -269,6 +269,8 @@ const INVOKE_CHANNELS = [
   'context:add', 'context:list', 'context:remove', 'context:load-url',
   // Prompt Cache
   'prompt-cache:stats', 'prompt-cache:clear',
+  // GCF always-on context compression telemetry (inspector Compression panel)
+  'context:compression-stats', 'context:compression-reset',
   // Headroom prompt compression telemetry (Slice 1)
   'headroom:stats', 'headroom:reset', 'headroom:set-enabled',
   // Slice 2: per-payload compression for renderer-side use

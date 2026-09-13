@@ -11,6 +11,7 @@
  */
 
 import type { AssembledContext, ContextEntry, ScoredSnippet } from './types.js';
+import { recordGcfCompression } from './gcf-compression-telemetry.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -163,6 +164,16 @@ export class ContextWindowOptimizer {
         droppedEntryIds.push(entry.id);
       }
     }
+
+    // Record compression telemetry: the "before" size is the full estimated
+    // token cost of every candidate entry's raw content; the "after" size is
+    // the token count actually assembled into the budgeted context. Summarized
+    // and dropped entries are what produce the savings the panel reports.
+    const rawTokensBefore = entries.reduce(
+      (sum, entry) => sum + this.estimateTokens(entry.content ?? ''),
+      0,
+    );
+    recordGcfCompression(rawTokensBefore, totalTokens);
 
     return {
       text: assembledParts.join('\n\n'),
