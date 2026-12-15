@@ -208,7 +208,7 @@ import { ASTLockManager as ASTLockManagerForCategoryB } from '../orchestration/a
 import { ParallelAgentExecutor as ParallelAgentExecutorForCategoryB } from '../orchestration/parallel-agent-executor.js';
 import { LazyModuleLoader } from './performance/lazy-module-loader';
 import { PERF_FLAGS } from './performance/feature-flags';
-import { safeExecFileSync, validateCommand } from '../security/safe-exec.js';
+import { safeExecFile, validateCommand } from '../security/safe-exec.js';
 
 /** Allowlist of permitted executables for user-configured commands */
 const COMMAND_ALLOWLIST = [
@@ -7332,7 +7332,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
                     content: '📦 Installing dependencies for verification...',
                     isCommand: true, agent: 'Loop Engine',
                   });
-                  safeExecFileSync('npm', ['install', '--legacy-peer-deps'], { cwd: projectDir, timeout: 60000 });
+                  await safeExecFile('npm', ['install', '--legacy-peer-deps'], { cwd: projectDir, timeout: 60000 });
                 } catch {}
               }
 
@@ -7379,7 +7379,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
                 let verifyOutput = '';
                 let verifyExitCode = 0;
                 try {
-                  const verifyResult = safeExecFileSync(verifyCommand, verifyArgs, { cwd: projectDir, timeout: 90000 });
+                  const verifyResult = await safeExecFile(verifyCommand, verifyArgs, { cwd: projectDir, timeout: 90000 });
                   verifyOutput = verifyResult.stdout;
                   verifyExitCode = verifyResult.exitCode;
                   if (verifyResult.stderr) verifyOutput += '\n' + verifyResult.stderr;
@@ -7525,7 +7525,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
               lintExitCode = lintResult.exitCode;
               lintOutput = lintResult.stdout + (lintResult.stderr ? '\n' + lintResult.stderr : '');
             } else {
-              // Fallback to synchronous execution using safeExecFileSync
+              // Fallback to execution using safeExecFile
               try {
                 const lintParts = lintTestConfig.lintCommand.split(/\s+/);
                 const lintCmd = lintParts[0];
@@ -7533,7 +7533,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
                 if (!validateCommand(lintCmd, COMMAND_ALLOWLIST)) {
                   throw new Error(`Lint command "${lintCmd}" is not in the allowlist of permitted executables`);
                 }
-                const lintResult = safeExecFileSync(lintCmd, lintArgs, { cwd: projectDir, timeout: 60000 });
+                const lintResult = await safeExecFile(lintCmd, lintArgs, { cwd: projectDir, timeout: 60000 });
                 lintOutput = lintResult.stdout;
                 lintExitCode = lintResult.exitCode;
                 if (lintResult.stderr) lintOutput += '\n' + lintResult.stderr;
@@ -7600,7 +7600,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
                     if (!validateCommand(fixCmd, COMMAND_ALLOWLIST)) {
                       throw new Error(`Fix command "${fixCmd}" is not in the allowlist of permitted executables`);
                     }
-                    safeExecFileSync(fixCmd, fixArgs, { cwd: projectDir, timeout: 60000 });
+                    await safeExecFile(fixCmd, fixArgs, { cwd: projectDir, timeout: 60000 });
                     lintTestServiceRef.recordRun(activeSessionId, 'lint', fixCommand, 0, 'Auto-fix applied', 'auto-fix', true);
                     sendAndStore(mainWindow, {
                       role: 'assistant',
@@ -7652,7 +7652,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
                 if (!validateCommand(testCmd, COMMAND_ALLOWLIST)) {
                   throw new Error(`Test command "${testCmd}" is not in the allowlist of permitted executables`);
                 }
-                const testResult = safeExecFileSync(testCmd, testArgs, { cwd: projectDir, timeout: 120000 });
+                const testResult = await safeExecFile(testCmd, testArgs, { cwd: projectDir, timeout: 120000 });
                 testOutput = testResult.stdout;
                 testExitCode = testResult.exitCode;
                 if (testResult.stderr) testOutput += '\n' + testResult.stderr;
@@ -7812,7 +7812,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
               if (!validateCommand(buildCmd, COMMAND_ALLOWLIST)) {
                 throw new Error(`Build command "${buildCmd}" is not in the allowlist of permitted executables`);
               }
-              const buildResult = safeExecFileSync(buildCmd, buildArgs, { cwd: projectDir, timeout: 120000 });
+              const buildResult = await safeExecFile(buildCmd, buildArgs, { cwd: projectDir, timeout: 120000 });
               buildOutput = buildResult.stdout;
               buildExitCode = buildResult.exitCode;
               if (buildResult.stderr) buildOutput += '\n' + buildResult.stderr;
@@ -7903,12 +7903,12 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
         if (fs.existsSync(gitDir)) {
           // Stage all changes and commit
           try {
-            safeExecFileSync('git', ['add', '-A'], { cwd: projectDir, timeout: 15000 });
-            const statusResult = safeExecFileSync('git', ['status', '--porcelain'], { cwd: projectDir, timeout: 10000 });
+            await safeExecFile('git', ['add', '-A'], { cwd: projectDir, timeout: 15000 });
+            const statusResult = await safeExecFile('git', ['status', '--porcelain'], { cwd: projectDir, timeout: 10000 });
             const status = statusResult.stdout.trim();
             if (status) {
               const commitMsg = 'feat: AI-generated changes (' + totalFiles + ' files)';
-              safeExecFileSync('git', ['commit', '-m', commitMsg], { cwd: projectDir, timeout: 15000 });
+              await safeExecFile('git', ['commit', '-m', commitMsg], { cwd: projectDir, timeout: 15000 });
               sendAndStore(mainWindow, { role: 'assistant', content: '📝 Auto-committed: "' + commitMsg + '"', isCommand: true, agent: 'Autonomy' });
             }
           } catch (gitErr: any) {
@@ -7917,9 +7917,9 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
         } else {
           // Initialize git repo if autoCommit is on but no repo exists
           try {
-            safeExecFileSync('git', ['init'], { cwd: projectDir, timeout: 15000 });
-            safeExecFileSync('git', ['add', '-A'], { cwd: projectDir, timeout: 15000 });
-            safeExecFileSync('git', ['commit', '-m', 'Initial commit from NeuroNest'], { cwd: projectDir, timeout: 15000 });
+            await safeExecFile('git', ['init'], { cwd: projectDir, timeout: 15000 });
+            await safeExecFile('git', ['add', '-A'], { cwd: projectDir, timeout: 15000 });
+            await safeExecFile('git', ['commit', '-m', 'Initial commit from NeuroNest'], { cwd: projectDir, timeout: 15000 });
             sendAndStore(mainWindow, { role: 'assistant', content: '📝 Auto-commit: initialized git repo and committed ' + totalFiles + ' files', isCommand: true, agent: 'Autonomy' });
           } catch (initErr: any) {
             console.warn('[Autonomy] Git init failed:', initErr.message);
@@ -8944,7 +8944,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
     setTimeout(async () => {
       if (systemStatsCache.timestamps.publicIP) {
         try {
-          // Use safeExecFileSync for IP lookups — no shell interpolation
+          // Use safeExecFile for IP lookups — no shell interpolation
           let publicIP = '';
           const services = [
             { url: 'ifconfig.me', timeout: 2000 },
@@ -8954,7 +8954,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
           
           for (const service of services) {
             try {
-              const result = safeExecFileSync('curl', ['-s', '--max-time', '2', service.url], { timeout: service.timeout });
+              const result = await safeExecFile('curl', ['-s', '--max-time', '2', service.url], { timeout: service.timeout });
               publicIP = result.stdout.trim();
               if (publicIP && publicIP.match(/^\d+\.\d+\.\d+\.\d+$/)) {
                 console.log(`[BACKGROUND_IP] Successfully refreshed from ${service.url}`);
@@ -9441,7 +9441,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
             
             for (const service of services) {
               try {
-                const ipResult = safeExecFileSync('curl', ['-s', '--max-time', '2', service.url], { timeout: service.timeout });
+                const ipResult = await safeExecFile('curl', ['-s', '--max-time', '2', service.url], { timeout: service.timeout });
                 publicIP = ipResult.stdout.trim();
                 if (publicIP && publicIP.match(/^\d+\.\d+\.\d+\.\d+$/)) {
                   console.log(`[PUBLIC_IP] Successfully fetched from ${service.url}: ${publicIP}`);
@@ -9878,13 +9878,13 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
       try {
         // Remove existing zip if present
         if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
-        safeExecFileSync('zip', ['-r', zipPath, '.'], { cwd: projectDir, timeout: 60000 });
+        await safeExecFile('zip', ['-r', zipPath, '.'], { cwd: projectDir, timeout: 60000 });
         return { success: true, path: zipPath, message: 'Project downloaded as ZIP' };
       } catch (zipErr: any) {
         // Fallback: try using tar if zip not available
         try {
           const tarPath = zipPath.replace(/\.zip$/, '.tar.gz');
-          safeExecFileSync('tar', ['-czf', tarPath, '-C', projectDir, '.'], { timeout: 60000 });
+          await safeExecFile('tar', ['-czf', tarPath, '-C', projectDir, '.'], { timeout: 60000 });
           return { success: true, path: tarPath, message: 'Project downloaded as tar.gz' };
         } catch {
           return { success: false, message: 'Failed to create archive: ' + (zipErr.message || '').slice(0, 100) };
@@ -10245,7 +10245,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
 
       const run = (cmd: string, args: string[]) => {
         try {
-          const result = safeExecFileSync(cmd, args, { cwd: projectDir, timeout: 30000 });
+          const result = await safeExecFile(cmd, args, { cwd: projectDir, timeout: 30000 });
           return result.exitCode === 0 ? result.stdout.trim() : (result.stderr || result.stdout || '').trim();
         }
         catch (e: any) { return 'ERROR: ' + (e.stderr || e.stdout || e.message || '').slice(0, 500); }
@@ -10990,37 +10990,38 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
 
     ipcMain.handle('sandbox:install-docker', async () => {
       try {
-        const { execSync } = require('node:child_process');
+        const { exec } = require('node:child_process');
+        const execAsync = (cmd: string, opts: any = {}): Promise<string> => new Promise((resolve, reject) => exec(cmd, { encoding: 'utf-8', ...opts }, (err: any, out: string) => err ? reject(err) : resolve(out)));
         const platform = process.platform;
 
         if (platform === 'darwin') {
           // macOS: Install via Homebrew
           try {
-            execSync('which brew', { encoding: 'utf-8' });
+            await execAsync('which brew', { encoding: 'utf-8' });
           } catch {
             return { success: false, error: 'Homebrew not found. Please install Homebrew first: https://brew.sh' };
           }
-          execSync('brew install --cask docker', { encoding: 'utf-8', timeout: 300000 });
-          execSync('open /Applications/Docker.app', { encoding: 'utf-8' });
+          await execAsync('brew install --cask docker', { encoding: 'utf-8', timeout: 300000 });
+          await execAsync('open /Applications/Docker.app', { encoding: 'utf-8' });
           return { success: true, message: 'Docker Desktop installed. It may take a moment to start.' };
         } else if (platform === 'win32') {
           // Windows: Install via winget or direct download
           try {
-            execSync('winget install Docker.DockerDesktop --accept-source-agreements --accept-package-agreements', { encoding: 'utf-8', timeout: 300000, shell: 'cmd.exe' });
+            await execAsync('winget install Docker.DockerDesktop --accept-source-agreements --accept-package-agreements', { encoding: 'utf-8', timeout: 300000, shell: 'cmd.exe' });
             return { success: true, message: 'Docker Desktop installed. Please restart your computer to complete setup.' };
           } catch {
             // Fallback: open download page
-            execSync('start https://www.docker.com/products/docker-desktop/', { shell: 'cmd.exe', timeout: 5000 });
-            return { success: true, message: 'Download page opened. Install Docker Desktop from docker.com.' };
+            await execAsync('start https://www.docker.com/products/docker-desktop/', { shell: 'cmd.exe', timeout: 5000 });
+            return { success: false, error: 'Automatic install did not complete (failed or timed out). Download page opened: install Docker Desktop from docker.com.' };
           }
         } else {
           // Linux: Install via official script
           try {
-            execSync('curl -fsSL https://get.docker.com | sh', { encoding: 'utf-8', timeout: 300000, shell: '/bin/sh' });
-            execSync('sudo systemctl start docker 2>/dev/null || sudo service docker start 2>/dev/null', { encoding: 'utf-8', timeout: 10000, shell: '/bin/sh' });
+            await execAsync('curl -fsSL https://get.docker.com | sh', { encoding: 'utf-8', timeout: 300000, shell: '/bin/sh' });
+            await execAsync('sudo systemctl start docker 2>/dev/null || sudo service docker start 2>/dev/null', { encoding: 'utf-8', timeout: 10000, shell: '/bin/sh' });
             return { success: true, message: 'Docker installed and started.' };
           } catch {
-            execSync('xdg-open "https://docs.docker.com/engine/install/" 2>/dev/null || true', { timeout: 5000, shell: '/bin/sh' });
+            await execAsync('xdg-open "https://docs.docker.com/engine/install/" 2>/dev/null || true', { timeout: 5000, shell: '/bin/sh' });
             return { success: false, error: 'Could not install Docker. Please install manually: https://docs.docker.com/engine/install/' };
           }
         }
@@ -11028,7 +11029,7 @@ export function registerIPCHandlers(deps: IPCDependencies): void {
         const msg = e.message || String(e);
         if (msg.includes('already installed')) {
           if (process.platform === 'darwin') {
-            try { require('node:child_process').execSync('open /Applications/Docker.app', { encoding: 'utf-8' }); } catch {}
+            try { require('node:child_process').exec('open /Applications/Docker.app'); } catch {}
           }
           return { success: true, message: 'Docker Desktop is already installed. Starting it now.' };
         }
